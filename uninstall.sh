@@ -12,7 +12,7 @@ say() { if ru; then echo "$2"; else echo "$1"; fi; }
 
 if [ -f "$st/loop.pid" ]; then
   pid=$(cat "$st/loop.pid")
-  ps -o command= -p "$pid" 2>/dev/null | grep -q 'sessync _loop' && kill "$pid" \
+  ps -ww -o command= -p "$pid" 2>/dev/null | grep -q 'sessync _loop' && kill "$pid" \
     && say "-- background loop stopped" "-- фоновый цикл остановлен"
   rm -f "$st/loop.pid"
 fi
