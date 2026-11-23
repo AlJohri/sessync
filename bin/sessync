@@ -836,7 +836,7 @@ claude_pid() {
 loop_alive() {
   local pid
   pid=$(cat "$st/loop.pid" 2>/dev/null) || return 1
-  kill -0 "$pid" 2>/dev/null && ps -o command= -p "$pid" | grep -q 'sessync _loop'
+  kill -0 "$pid" 2>/dev/null && ps -ww -o command= -p "$pid" | grep -q 'sessync _loop'
 }
 
 ask_secret() {  # $1 — Keychain entry, $2 — prompt

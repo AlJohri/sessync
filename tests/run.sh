@@ -676,6 +676,14 @@ mkdir -p "$T/nixbin"; cp "$(command -v bash)" "$T/nixbin/.claude-wrapped"
 check "nix: фоновый цикл видит .claude-wrapped" bash -c "source '$here/bin/sessync' version >/dev/null; pgrep -x \"\$CLAUDE_COMM\" | grep -qx $wpid"
 kill $wpid; wait $wpid 2>/dev/null
 
+# ps режет команду по COLUMNS и в конвейере: длинный путь установки прячет `sessync _loop`
+longd="$T/$(printf 'x%.0s' $(seq 1 150))/bin"; mkdir -p "$longd"
+printf '#!/bin/bash\nwhile :; do sleep 1; done\n' > "$longd/sessync"
+bash "$longd/sessync" _loop & lpid=$!
+mkdir -p "$(stf FA)"; echo $lpid > "$(stf FA loop.pid)"
+check "узкий COLUMNS: живой цикл виден" env COLUMNS=40 bash -c "$(declare -f ss has stf); T='$T'; here='$here'; has FA 'Фоновый цикл: работает' status"
+kill $lpid; wait $lpid 2>/dev/null; rm -f "$(stf FA loop.pid)"
+
 say FA -tmp-f $G6 "начало G6"
 run FA now >/dev/null; run FB now >/dev/null
 say FB -tmp-f $G6 "FB дописал, ещё не зная"
