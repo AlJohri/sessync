@@ -856,7 +856,7 @@ rmdir "$(stf A lock)"
 check "следующая синхронизация проходит" run A now
 check "и снимает просьбу" test ! -e "$(stf A again)"
 check "блокировка снята" test ! -e "$(stf A lock)"
-mkdir "$(stf A lock)"; (exec -a sessync-holder sleep 60) & holder=$!
+mkdir "$(stf A lock)"; bash -c 'while :; do sleep 1; done' sessync-holder & holder=$!
 echo $holder > "$(stf A lock)/pid"
 age_lock() { "${SESSYNC_PYTHON:-python3}" -I -c 'import os, sys, time; t = time.time() - float(sys.argv[2]) * 3600; os.utime(sys.argv[1], (t, t))' "$(stf A lock)" "$1"; }
 age_lock 4
@@ -866,9 +866,16 @@ rm -f "$(stf A error)"
 kill $holder; wait $holder 2>/dev/null
 check "хозяина нет — блокировку снимает следующая синхронизация" run A now
 check "и после себя убирает" test ! -e "$(stf A lock)"
-mkdir "$(stf A lock)"; (exec -a sessync-holder sleep 60) & holder=$!; echo $holder > "$(stf A lock)/pid"; age_lock 25
+mkdir "$(stf A lock)"; bash -c 'while :; do sleep 1; done' sessync-holder & holder=$!; echo $holder > "$(stf A lock)/pid"; age_lock 25
 check "блокировку старше суток снимает и при живом хозяине (завис)" run A now
 kill $holder; wait $holder 2>/dev/null
+# ps режет команду по COLUMNS и в конвейере: имя держателя `sessync` в неё не попадает
+mkdir -p "$T/$(printf 'y%.0s' $(seq 1 150))"; longs="$T/$(printf 'y%.0s' $(seq 1 150))/sessync"
+printf '#!/bin/bash\nwhile :; do sleep 1; done\n' > "$longs"
+bash "$longs" & holder=$!
+mkdir "$(stf A lock)"; echo $holder > "$(stf A lock)/pid"; age_lock 4
+check "узкий COLUMNS: живую блокировку не забирает" env COLUMNS=10 bash -c "$(declare -f at stf not); T='$T'; here='$here'; at A '! lock_stale'"
+kill $holder 2>/dev/null; wait $holder 2>/dev/null; rm -rf "$(stf A lock)"
 mkdir "$(stf A lock)"; echo 1 > "$(stf A lock)/pid"
 check "чужую блокировку при выходе не снимает" sh -c "CLAUDE_CONFIG_DIR='$T/A' XDG_CONFIG_HOME='$T/A/config' XDG_STATE_HOME='$T/A/state' bash -c \"source '$here/bin/sessync' version >/dev/null; release_lock\"; test -d '$(stf A lock)'"
 rm -rf "$(stf A lock)"

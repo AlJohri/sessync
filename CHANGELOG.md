@@ -25,6 +25,8 @@
 - Tests run on Linux too.
 - Fix: `bridge-pointer.json` in a project folder is not synced. It is Claude Code's Remote Control
   pointer to this machine's process and session, and another machine's copy replaced it.
+- Fix: the sync lock of a live sync was taken for a stale one with a narrow `COLUMNS`: `ps` cut off the
+  `sessync` in the command of its holder.
 
 ## 3.1.3 — 2026-11-22
 

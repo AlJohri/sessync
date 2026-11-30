@@ -629,7 +629,7 @@ lock_stale() {
   if [ -n "$p" ]; then
     # a holder alive for a day is hung (rclone waiting for a server forever): the archive must not stop silently
     [ -n "$(find "$st/lock" -maxdepth 0 -mmin +"$LOCK_HUNG_MIN" 2>/dev/null)" ] && return 0
-    ps -p "$p" -o command= 2>/dev/null | grep -q sessync && return 1
+    ps -ww -p "$p" -o command= 2>/dev/null | grep -q sessync && return 1
     return 0
   fi
   [ -n "$(find "$st/lock" -maxdepth 0 -mmin +120 2>/dev/null)" ]
