@@ -31,6 +31,12 @@ new session id, and a "<title> (Branch)" title. Its id comes from the session id
 where the versions part, so every Mac that meets the same split makes the same branch, and a Mac
 whose branch is already a separate session gives way and appends to it. A continuation of only
 Claude Code's service lines (a session opened and closed, /exit) is not worth a branch and goes.
+
+Claude Code rewrites the transcript of a cloud session (Remote Control) and of its subagents from the
+server: the same messages with the same uuid, other bytes. Such versions are compared by message: the
+one that has all the messages of the other stays, without a copy. With messages of their own in both,
+the version with fewer of them becomes a branch session. No message is left only in a .conflictN file
+while a branch session can hold it.
 Other files keep the newer version under the name (the bigger one when the times are the same) and the
 other next to it as <file>.conflictN: they are rewritten whole, so the newer one has the latest state.
 
@@ -250,6 +256,11 @@ def ignored(name):
     return name in (".DS_Store", "bridge-pointer.json") or name.endswith(".sessync.tmp")
 
 
+def no_copy(key):
+    """ccr-tip.json — how far Claude Code got with the events of a cloud session: worth nothing once replaced."""
+    return key.rsplit("/", 1)[-1] == "ccr-tip.json"
+
+
 def unsafe(key):
     """A path from the storage that would lead out of the folder: absolute, or with empty, "." or
     ".." parts. Only a Mac with the password can write such names; they are skipped all the same."""
@@ -429,6 +440,32 @@ def talk(parts, a, b):
             return None
         found = found or k
     return found
+
+
+class Version:
+    """The messages of one version of a transcript. Claude Code rewrites the transcript of a cloud session
+    from the server: the same messages (the same uuid), other bytes."""
+    __slots__ = ("ids", "rank")
+
+    def __init__(self, parts, end):
+        self.ids, fields, h = {}, 0, hashlib.sha256()   # ids — uuid of a message -> where its line starts
+        pos = 0
+        for line in iter_lines(parts, 0, end):
+            h.update(line)
+            if conversation(line) and self.ids is not None:
+                u = json.loads(line).get("uuid")
+                if isinstance(u, str):
+                    self.ids.setdefault(u, pos)
+                else:
+                    self.ids = None   # messages can't be told apart: only bytes can be compared
+            try:
+                d = json.loads(line)
+                fields += len(d) if isinstance(d, dict) else 0
+            except ValueError:
+                self.ids = None
+            pos += len(line)
+        # of two versions with the same messages the one with more fields stays; the same choice on every Mac
+        self.rank = (fields, pos, h.hexdigest())
 
 
 def clean(s):
@@ -864,11 +901,10 @@ class Engine:
                         self.incoming(key, rf, c)
                 else:
                     self.conflicts.append((key, path, l, rf, s))
-        elif not lv and rv and rf.L == s and (complete_end(path, l.size, 0) > rf.L or key == self.a.own):
-            # rewritten here and longer now, unchanged in the storage — send it whole.
-            # Shorter is damage rather than an edit: a conflict, and the longer version stays the main one.
-            # This Mac's own prompt history is the exception: only this Mac writes it, and sessync forget
-            # takes lines out of it
+        elif not lv and rv and rf.L == s and key == self.a.own:
+            # this Mac's own prompt history: only this Mac writes it, and sessync forget takes lines out of it.
+            # A transcript rewritten here can lack messages the storage has, also when it got longer: a conflict,
+            # decided by the messages
             log(f"{key}: " + tx("rewritten on this Mac — sending it whole", "файл переписан на этом Mac — отправляю целиком"))
             self.puts.append((key, path, ("base", 0, complete_end(path, l.size, 0)), l, self.chain_drop(key, rf)))
         else:
@@ -1016,15 +1052,7 @@ class Engine:
                     return 3
 
         for key, path, l, rf, p in self.conflicts:
-            Ll = complete_end(path, l.size, 0)
-            if fork_ok(key):  # decided once both versions are here
-                self.get(key, rf, p, "conflict", (Ll, l))
-            elif Ll > rf.L:
-                self.get(key, rf, p, "conflict-local", (Ll, l))
-            elif session_of(key) in opened:
-                self.hold(key, rf, Ll)
-            else:
-                self.get(key, rf, p, "conflict-remote")
+            self.get(key, rf, p, "conflict", (complete_end(path, l.size, 0), l))  # decided once both are here
 
         self.do_gets()
         self.do_puts()
@@ -1222,7 +1250,26 @@ class Engine:
             self.files[key] = self.logstate(L, file_sig(path, L), -1, -1, [rf.base[0], rf.base[1]])
             return False
         win, fid, drop = mine, None, False   # win — this Mac's version keeps the name
-        if mine and theirs:
+        seen, vh, vt = False, Version(here, Ll), Version(there, L)
+        if vh.ids is not None and vt.ids is not None:
+            # a message in both, written differently: one of the versions is a rewrite of the other
+            seen = any(vh.ids[u] >= c or vt.ids[u] >= c for u in vh.ids.keys() & vt.ids.keys())
+        only_h = [u for u in vh.ids if u not in vt.ids] if seen else []
+        only_t = [u for u in vt.ids if u not in vh.ids] if seen else []
+        if seen and not (only_h and only_t):
+            win = bool(only_h) or (not only_t and vh.rank > vt.rank)
+            log(f"{key}: " + tx("rewritten by Claude Code — the version with all the messages stays",
+                               "переписан Claude Code — остаётся версия со всеми сообщениями"))
+        elif not fork_ok(key):   # not a session's own file: the longer one, a copy of the other
+            if Ll <= L and sid in self.opened:
+                return self.hold(key, rf, Ll)
+            return self.apply_log(key, rf, a, "conflict-local" if Ll > L else "conflict-remote", extra, delta)
+        elif seen:   # rewritten, and went two ways: the branch is named after its first own message
+            fl, fr = fork_id(sid, only_h[0].encode()), fork_id(sid, only_t[0].encode())
+            kl, kr = self.known(key, fl), self.known(key, fr)
+            win = kr if kl != kr else (len(only_h), vh.rank) > (len(only_t), vt.rank)
+            fid = fr if win else fl
+        elif mine and theirs:
             km, kt = talk(here, c, Ll), talk(there, c, L)
             if km is None or kt is None:  # not lines of JSON — damage: the longer one, a copy of the other
                 if Ll <= L and sid in self.opened:
@@ -1267,7 +1314,7 @@ class Engine:
                                             [rf.base[0], rf.base[1]])
         return True
 
-    def make_fork(self, key, parts, c, end, fid):
+    def make_fork(self, key, parts, c, end, fid, again=False):
         """The other continuation as a session of its own, as Claude Code's /branch makes one: the
         same lines with the branch's session id, and its title right after the common start — so a
         Mac that has more of the same branch only appends to it. False — the branch here went on
@@ -1302,8 +1349,17 @@ class Engine:
                 self.puts.append((fkey, fpath, ("base", 0, n), Local("log", fpath, n, os.stat(fpath).st_mtime_ns), []))
         else:
             have = os.path.getsize(fpath)
-            if os.path.islink(fpath) or common_lines(fpath, 0, have, tmp, 0, n) != min(have, n):
+            if os.path.islink(fpath):
                 return False
+            if common_lines(fpath, 0, have, tmp, 0, n) != min(have, n):
+                there = Version([(fpath, 0, complete_end(fpath, have, 0))], complete_end(fpath, have, 0))
+                mine = Version([(tmp, 0, n)], n)
+                if there.ids is not None and mine.ids is not None and mine.ids.keys() <= there.ids.keys():
+                    return True   # the branch has all these messages already, written differently
+                # the branch went on differently: these messages become one more branch, not a copy that
+                # /resume doesn't show
+                other = fork_id(sid, mine.rank[2].encode())
+                return not again and self.make_fork(key, parts, c, end, other, again=True)
             if have < n:  # more of the same branch here
                 fd = os.open(fpath, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
                 try:
@@ -1435,6 +1491,12 @@ class Engine:
                 return False
         elif how == "replace":
             os.replace(delta, path)
+        elif how == "conflict-remote" and no_copy(key):
+            os.replace(delta, path)
+        elif how == "conflict-local" and no_copy(key):
+            st = os.stat(path)
+            self.puts.append((key, path, ("whole", st.st_size), Local("whole", path, st.st_size, st.st_mtime_ns), []))
+            return True
         elif how == "conflict-remote":
             copy = self.conflict_name(path)
             os.rename(path, copy)

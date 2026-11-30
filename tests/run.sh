@@ -497,6 +497,81 @@ check "sessync в терминале ждёт идущую синхрониза�
   XDG_STATE_HOME="$T/K1/state" XDG_CACHE_HOME="$T/K1/cache" SESSYNC_HOST=hostK1 "$here/bin/sessync" now
 wait
 
+echo "== Claude Code переписал транскрипт облачной сессии: те же сообщения, другие байты"
+mac R1; mac R2; mac R3
+# msg A project id uuid text — строка с полями этого компьютера; hyd — та же строка, полученная с сервера
+msg() {
+  mkdir -p "$(dirname "$T/$1/projects/$2/$3.jsonl")"
+  printf '{"type":"user","uuid":"%s","message":{"role":"user","content":"%s"},"cwd":"/tmp/%s","version":"2.1","userType":"external","entrypoint":"cli","sessionId":"%s"}\n' \
+    "$4" "$5" "$2" "$(basename "${6:-$3}")" >> "$T/$1/projects/$2/$3.jsonl"
+}
+hyd() {
+  printf '{"uuid":"%s","type":"user","message":{"role":"user","content":"%s"},"cwd":"/home","sessionId":"%s"}\n' \
+    "$4" "$5" "$(basename "${6:-$3}")" >> "$T/$1/projects/$2/$3.jsonl"
+}
+rall() { local i m; for i in 1 2 3; do for m in R1 R2 R3; do run $m now >/dev/null; done; done; }
+calm() { has R1 'отправлено файлов 0, получено 0' now && has R2 'отправлено файлов 0, получено 0' now && has R3 'отправлено файлов 0, получено 0' now; }
+nocopies() { test -z "$(find "$T"/R?/projects/$1 -name '*.conflict*')"; }
+everywhere() { grep -rqF -- "$2" "$T/R1/projects/$1" --include='*.jsonl' && grep -rqF -- "$2" "$T/R2/projects/$1" --include='*.jsonl' && grep -rqF -- "$2" "$T/R3/projects/$1" --include='*.jsonl'; }
+E1=e1e1e1e1-1111-5111-8111-111111111111 E2=e2e2e2e2-2222-5222-8222-222222222222 E3=e3e3e3e3-3333-5333-8333-333333333333
+E4=e4e4e4e4-4444-5444-8444-444444444444 E5=e5e5e5e5-5555-5555-8555-555555555555
+p=-tmp-r1; for i in 1 2 3 4; do msg R1 $p $E1 u$i "сообщение $i"; done; rall
+cp "$T/R1/projects/$p/$E1.jsonl" "$T/rich"; rm "$T/R1/projects/$p/$E1.jsonl"
+for i in 1 2 3 4; do hyd R1 $p $E1 u$i "сообщение $i"; done; rall
+check "те же сообщения, короче: остаётся версия с полями" sh -c "cmp -s '$T/rich' '$T/R1/projects/$p/$E1.jsonl' && cmp -s '$T/rich' '$T/R3/projects/$p/$E1.jsonl'"
+check "без копий и веток" sh -c "$(declare -f nocopies others); T='$T'; nocopies $p && test -z \"\$(others R1 $p $E1)\""
+check "и дальше спокойно" calm
+rm "$T/R1/projects/$p/$E1.jsonl"; for i in 1 2 3 4 5; do hyd R1 $p $E1 u$i "сообщение $i"; done; rall
+check "переписан и дописан, короче прежнего: новое сообщение у всех" sh -c "$(declare -f others); for m in R1 R2 R3; do grep -q 'сообщение 5' '$T'/\$m/projects/$p/$E1.jsonl || exit 1; done"
+check "на Mac без своих изменений — ни копий, ни веток" sh -c "$(declare -f nocopies others); T='$T'; nocopies $p && test -z \"\$(others R2 $p $E1)\""
+check "снова спокойно" calm
+
+p=-tmp-r2; for i in 1 2 3; do msg R1 $p $E2 v$i "второе $i"; done; rall
+mkdir -p "$T/R1/sessions"; printf '{"pid":%s,"sessionId":"%s"}\n' $$ $E2 > "$T/R1/sessions/$$.json"
+rm "$T/R1/projects/$p/$E2.jsonl"; for i in 1 2 3 4; do hyd R1 $p $E2 v$i "второе $i"; done
+run R1 now >/dev/null; run R2 now >/dev/null
+check "переписан в открытой сессии: новое уходит, не дожидаясь закрытия" contains "$T/R2/projects/$p/$E2.jsonl" "второе 4"
+hyd R1 $p $E2 v5 "второе 5"; run R1 now >/dev/null; run R2 now >/dev/null
+check "и дальше дописывается" contains "$T/R2/projects/$p/$E2.jsonl" "второе 5"
+rm "$T/R1/sessions/$$.json"; rall
+check "без копий и веток (открытая)" sh -c "$(declare -f nocopies others); T='$T'; nocopies $p && test -z \"\$(others R2 $p $E2)\""
+
+# у каждой версии свои сообщения: на R2 — два, на R1 после перезаписи — много
+p=-tmp-r3; for i in 1 2 3; do msg R1 $p $E3 w$i "третье $i"; done; rall
+for i in 1 2; do msg R2 $p $E3 x$i "своё R2 номер $i"; done; run R2 now >/dev/null
+rm "$T/R1/projects/$p/$E3.jsonl"; for i in 1 2 3; do hyd R1 $p $E3 w$i "третье $i"; done
+for i in 1 2 3 4 5 6 7 8 9; do hyd R1 $p $E3 y$i "своё R1 номер $i"; done; rall
+check "переписан, и своё у обоих: под именем версия, где своего больше" contains "$T/R3/projects/$p/$E3.jsonl" "своё R1 номер 9"
+check "своё другой версии — в отдельной сессии" sh -c "$(declare -f others); T='$T'; f=\$(others R3 $p $E3); test \$(printf '%s\n' \"\$f\" | grep -c .) = 1 && grep -q 'своё R2 номер 2' '$T/R3/projects/$p/'\$f"
+check "копий нет" nocopies $p
+check "спокойно" calm
+# переписан и длиннее, но без сообщений, которые есть в хранилище
+p=-tmp-r4; for i in 1 2 3; do msg R1 $p $E4 z$i "четвёртое $i"; done; rall
+rm "$T/R1/projects/$p/$E4.jsonl"; hyd R1 $p $E4 z1 "четвёртое 1"
+for i in 1 2 3 4 5 6 7 8 9; do hyd R1 $p $E4 q$i "длинное новое сообщение номер $i $E4 $E4 $E4"; done; rall
+check "переписан длиннее: сообщения из хранилища не теряются" everywhere $p "четвёртое 3"
+check "и новые на месте" everywhere $p "длинное новое сообщение номер 9"
+check "копий нет (длиннее)" nocopies $p
+
+# ветка с этим id уже есть и пошла иначе: сообщения не остаются только в копии .conflict
+p=-tmp-r5; for i in 1 2; do msg R1 $p $E5 t$i "пятое $i"; done; rall
+msg R1 $p $E5 a1 "ветка R1"; msg R2 $p $E5 b1 "ветка R2, длиннее первой"; run R1 now >/dev/null; run R2 now >/dev/null; run R1 now >/dev/null; rall
+f=$(others R1 $p $E5); msg R2 $p "${f%.jsonl}" c1 "ветку продолжили в ней самой"; rall
+head -n 2 "$T/R1/projects/$p/$E5.jsonl" > "$T/h"; cp "$T/h" "$T/R1/projects/$p/$E5.jsonl"
+msg R1 $p $E5 a1 "ветка R1"; for i in 1 2 3; do msg R1 $p $E5 d$i "новое R1 номер $i, только здесь"; done; rall
+check "ветка разошлась: новые сообщения — в сессии, не в копии" everywhere $p "новое R1 номер 3"
+check "и продолжение ветки на месте" everywhere $p "ветку продолжили в ней самой"
+check "копий нет (ветка)" nocopies $p
+
+# субагент и ccr-tip.json
+p=-tmp-r6; sub=$E1/subagents/agent-1; for i in 1 2 3; do msg R1 $p $sub s$i "субагент $i" $E1; done
+echo '{"tip":"1"}' > "$T/R1/projects/$p/$E1/ccr-tip.json"; rall
+rm "$T/R1/projects/$p/$sub.jsonl"; for i in 1 2 3; do hyd R1 $p $sub s$i "субагент $i" $E1; done; rall
+check "переписанный субагент: без копий, у всех одно" sh -c "$(declare -f nocopies); T='$T'; nocopies $p && cmp -s '$T/R1/projects/$p/$sub.jsonl' '$T/R2/projects/$p/$sub.jsonl'"
+echo '{"tip":"22"}' > "$T/R1/projects/$p/$E1/ccr-tip.json"; sleep 3; echo '{"tip":"333"}' > "$T/R2/projects/$p/$E1/ccr-tip.json"; rall
+check "ccr-tip.json: новее, без копии" sh -c "$(declare -f nocopies); T='$T'; nocopies $p && grep -q 333 '$T/R1/projects/$p/$E1/ccr-tip.json'"
+check "в конце спокойно" calm
+
 echo "== Корзина и возврат сессии с хвостами"
 say P -tmp-p4 segd "основа"
 run P now >/dev/null

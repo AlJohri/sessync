@@ -65,11 +65,12 @@ put that text into their `~/.claude/CLAUDE.md`. This file is about changing the 
    `<start:016d>-<end:016d>-<level>-<signature:12>-<Mac>`. Changing the layout or names means
    raising `FORMAT` and a migration: old data must stay readable, old versions must stop.
 4. **Transcripts are only appended to** — tails, signatures of the last 4 KB and the search index
-   by offset all depend on it. The engine sends a rewritten file whole only if it got longer and the
-   storage didn't change; otherwise it's a conflict. Only whole lines are sent. The home-folder
+   by offset all depend on it. The exception is the transcript of a cloud session or of its
+   subagent, which Claude Code rewrites from the server: a conflict decided by message uuid
+   (`Version`, `resolve`), and no message may stay only in a `.conflictN` copy while a branch session
+   can hold it. Only whole lines are sent. The home-folder
    mapping renames the first path component only and never touches file contents (prompt history is
-   merged line by line and may be rewritten). If Claude Code starts rewriting transcripts, revisit
-   all of this.
+   merged line by line and may be rewritten).
 5. **Files in `~/.local/state/sessync/`** are a contract with users' status lines: `error` (one
    line, in the interface language), `conflicts` (a number), `off` (a mark), `last` (tab-separated
    fields: time, epoch, sent, received, seconds, kind; only the last may be empty). Machine checks

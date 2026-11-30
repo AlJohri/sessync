@@ -27,6 +27,14 @@
   pointer to this machine's process and session, and another machine's copy replaced it.
 - Fix: the sync lock of a live sync was taken for a stale one with a narrow `COLUMNS`: `ps` cut off the
   `sessync` in the command of its holder.
+- Fix: Claude Code rewrites the transcript of a cloud session (Remote Control) and of its subagents from
+  the server: the same messages, other bytes. Such a file was a conflict from its first byte, which made
+  copies and branches of the same conversation, and the side with new messages could stay only in a
+  `.conflictN` file. Versions are now compared by message uuid: the one with all the messages of the
+  other stays, with no copy; messages of their own on both sides make a branch session, also when an
+  earlier branch with the same id went on differently. A rewritten transcript that got longer no longer
+  replaces the storage's version unseen.
+- `ccr-tip.json` in conflict keeps the newer version, with no copy.
 
 ## 3.1.3 — 2026-11-22
 
