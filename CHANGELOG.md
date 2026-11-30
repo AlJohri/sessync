@@ -26,6 +26,45 @@
 - Fix: `bridge-pointer.json` in a project folder is not synced. It is Claude Code's Remote Control
   pointer to this machine's process and session, and another machine's copy replaced it.
 
+## 3.1.3 — 2026-11-22
+
+- A file rewritten whole while a sync runs (a subagent's `.meta.json` that Claude Code rewrites as the subagent
+  starts or finishes) no longer stops the whole run with "the file got shorter during the sync" and "did not
+  finish (code 1)" in the status line. Such a file is left for the next run, and the rest goes as usual. A grown
+  file was cut to the planned size before; now it isn't sent at all until the next run.
+
+## 3.1.2 — 2026-11-22
+
+- A failed upload no longer leaves conflict copies on a single Mac. When some files of a run failed to upload
+  (a network error), the others did reach the storage, but none were recorded as sent. A file rewritten whole
+  (a subagent's `.meta.json`) that changed again before the next run then met this Mac's own upload as another
+  Mac's change, and a `.conflict1` copy appeared ("conflicts: 1" in the status line). Now, after such a failure,
+  the whole files the storage holds with the size and time this Mac gave them are recorded as sent.
+
+## 3.1.1 — 2026-11-21
+
+- S3 storage is reached over HTTP/1.1 (`RCLONE_DISABLE_HTTP2`). Some S3 services close HTTP/2 connections with
+  GOAWAY right after an upload's body was sent; rclone can't retry such a request, so the same files failed on
+  every run ("http2: Transport received Server's graceful shutdown GOAWAY after Request.Body was written") and
+  the status showed "did not finish (code 1)". Other rclone remotes are not changed.
+- The sync lock holds the pid of its holder and is taken over only when that process is gone. Before, a lock
+  older than 120 minutes was treated as left behind: a first run after moving project folders that took more than
+  two hours got a second sync started next to it, in the same work folder. A process that lost the lock no longer
+  removes it on exit. A lock left by an older version is still taken over after 120 minutes. A sync running for
+  more than 3 hours is shown in the status line ("a sync has been running for more than 3 h"), and a lock held for
+  a day is taken over even with its holder alive: a hung sync must not stop the archive silently.
+
+## 3.1.0 — 2026-11-20
+
+- A file other than a session that changed on two Macs (a subagent's `.meta.json`, a tool result) keeps the
+  **newer** version under its name, not the bigger one: such files are rewritten whole, and the bigger
+  version could be the older state (a subagent shown as still running after it finished). The other version
+  stays next to it as `<name>.conflict1`, as before; with the same time on both Macs the bigger one wins.
+  The storage now keeps such a file's own modification time.
+- `sessync find` masks what looks like a key in its output: `sk-…`, `ghp_…`, `github_pat_…`, `AKIA…`, long base64
+  and hex, values of `password=`, `token=`, `secret=`. `--no-mask` shows the text as it is. The mask is for the
+  case when the output goes to a place that should not see secrets; it is not a guarantee that nothing is left.
+
 ## 3.0.2 — 2026-10-15
 
 - A background session (`claude --bg`) is kept open under its own process, not the shared `claude daemon`:

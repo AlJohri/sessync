@@ -292,6 +292,26 @@ echo "одинаково на обоих" > "$T/P/projects/$A2"; echo "один�
 run P now >/dev/null; run Q now >/dev/null; run P now >/dev/null
 check "одинаково изменённое на обоих Mac — не конфликт" test ! -e "$T/Q/projects/$A2.conflict1" -a ! -e "$T/P/projects/$A2.conflict1"
 check "и дальше спокойно" has Q 'отправлено файлов 0, получено 0' now
+# отправка оборвалась на части файлов (сбой сети): дошедший файл записан как отправленный, и его
+# следующая правка здесь — не конфликт со своей же загрузкой (так появлялись копии на одном Mac)
+A3=-tmp-p4/s9/subagents/agent-x.meta.json
+mkdir -p "$(dirname "$T/P/projects/$A3")"; echo '{"agentType":"argus","finished":true}' > "$T/P/projects/$A3"
+touch "$T/fail-copy"; SESSYNC_TEST_FAIL_COPY="$T/fail-copy" run P now >/dev/null
+check "отправка оборвалась: дошедшее записано как отправленное" grep -q 'записаны как отправленные: 1' "$(stf P sync.log)"
+echo '{"agentType":"argus"}' > "$T/P/projects/$A3"   # окно продолжило субагента: файл переписан, стал меньше
+run P now >/dev/null; run Q now >/dev/null
+check "сбой был" test ! -e "$T/fail-copy"
+check "после оборванной отправки правка — не конфликт" test ! -e "$T/P/projects/$A3.conflict1"
+check "и новая версия дошла до другого Mac" sh -c "! grep -q finished '$T/Q/projects/$A3'"
+# целый файл переписан после плана, до отправки (окно дописало .meta.json субагента): прогон не падает,
+# файл уходит в следующий раз
+echo '{"agentType":"argus","finished":true,"description":"длинная версия"}' > "$T/P/projects/$A3"
+printf '{"agentType":"argus","x":1}\n' > "$T/A3new"   # короче той, что видел план
+SESSYNC_TEST_REWRITE="$T/A3new:$T/P/projects/$A3" run P now >/dev/null
+check "переписанный во время прогона — прогон не упал" not grep -q 'стал короче' "$(stf P sync.log)"
+check "в журнале — «отправлю в следующий раз»" grep -q 'изменился во время синхронизации' "$(stf P sync.log)"
+run P now >/dev/null; run Q now >/dev/null
+check "в следующий раз ушёл" grep -q '"x":1' "$T/Q/projects/$A3"
 echo old > "$T/P/projects/-tmp-p4/old.sessync.tmp"; touch -t 202601010000 "$T/P/projects/-tmp-p4/old.sessync.tmp"
 echo new > "$T/P/projects/-tmp-p4/new.sessync.tmp"
 run P now >/dev/null; run Q now >/dev/null
@@ -299,11 +319,21 @@ check "старый временный файл прерванного запу�
 check "свежий не тронут (его может писать restore)" test -e "$T/P/projects/-tmp-p4/new.sessync.tmp"
 check "временные файлы не синхронизируются" test ! -e "$T/Q/projects/-tmp-p4/new.sessync.tmp"
 rm "$T/P/projects/-tmp-p4/new.sessync.tmp"
-echo "версия Q, она больше версии P" > "$T/Q/projects/$A1"
+# переписанный целиком файл (.meta.json субагента): побеждает новая версия, даже если она меньше
+echo "версия Q, старая, но больше версии P" > "$T/Q/projects/$A1"; touch -t 202601010000 "$T/Q/projects/$A1"
 echo "версия P" > "$T/P/projects/$A1"
 run Q now >/dev/null; run P now >/dev/null; run P now >/dev/null; run Q now >/dev/null
-check "конфликт вложения: у обоих большая версия" sh -c "grep -q 'версия Q' '$T/P/projects/$A1' && grep -q 'версия Q' '$T/Q/projects/$A1'"
-check "конфликт вложения: меньшая — копией у обоих" sh -c "grep -q 'версия P' '$T/P/projects/$A1.conflict1' && grep -q 'версия P' '$T/Q/projects/$A1.conflict1'"
+check "конфликт вложения: у обоих новая версия, хоть и меньше" sh -c "grep -q 'версия P' '$T/P/projects/$A1' && grep -q 'версия P' '$T/Q/projects/$A1'"
+check "конфликт вложения: старая — копией у обоих" sh -c "grep -q 'версия Q' '$T/P/projects/$A1.conflict1' && grep -q 'версия Q' '$T/Q/projects/$A1.conflict1'"
+check "в журнале — «здесь новее»" grep -q 'здесь новее' "$(stf P sync.log)"
+rm "$T/P/projects/$A1.conflict1" "$T/Q/projects/$A1.conflict1"
+run P now >/dev/null; run Q now >/dev/null
+# время одно и то же — как раньше, большая версия
+echo "версия Q, она больше версии P" > "$T/Q/projects/$A1"; touch -t 202601020000 "$T/Q/projects/$A1"
+echo "версия P" > "$T/P/projects/$A1"; touch -t 202601020000 "$T/P/projects/$A1"
+run Q now >/dev/null; run P now >/dev/null; run P now >/dev/null; run Q now >/dev/null
+check "конфликт вложения, время одно: у обоих большая версия" sh -c "grep -q 'версия Q' '$T/P/projects/$A1' && grep -q 'версия Q' '$T/Q/projects/$A1'"
+check "конфликт вложения, время одно: меньшая — копией у обоих" sh -c "grep -q 'версия P' '$T/P/projects/$A1.conflict1' && grep -q 'версия P' '$T/Q/projects/$A1.conflict1'"
 rm "$T/P/projects/$A1" "$T/P/projects/$A1.conflict1"
 run P now >/dev/null; run Q now >/dev/null
 check "удалённое вложение удалено и на другом Mac" test ! -e "$T/Q/projects/$A1" -a ! -e "$T/Q/projects/$A1.conflict1"
@@ -826,6 +856,22 @@ rmdir "$(stf A lock)"
 check "следующая синхронизация проходит" run A now
 check "и снимает просьбу" test ! -e "$(stf A again)"
 check "блокировка снята" test ! -e "$(stf A lock)"
+mkdir "$(stf A lock)"; (exec -a sessync-holder sleep 60) & holder=$!
+echo $holder > "$(stf A lock)/pid"
+age_lock() { "${SESSYNC_PYTHON:-python3}" -I -c 'import os, sys, time; t = time.time() - float(sys.argv[2]) * 3600; os.utime(sys.argv[1], (t, t))' "$(stf A lock)" "$1"; }
+age_lock 4
+check "блокировка живого хозяина 4 ч не снимается: вторая синхронизация не встаёт рядом" has A 'пройдёт ещё раз' now
+check "идёт дольше 3 ч — это видно в статусе" grep -q 'идёт дольше 3 ч' "$(stf A error)"
+rm -f "$(stf A error)"
+kill $holder; wait $holder 2>/dev/null
+check "хозяина нет — блокировку снимает следующая синхронизация" run A now
+check "и после себя убирает" test ! -e "$(stf A lock)"
+mkdir "$(stf A lock)"; (exec -a sessync-holder sleep 60) & holder=$!; echo $holder > "$(stf A lock)/pid"; age_lock 25
+check "блокировку старше суток снимает и при живом хозяине (завис)" run A now
+kill $holder; wait $holder 2>/dev/null
+mkdir "$(stf A lock)"; echo 1 > "$(stf A lock)/pid"
+check "чужую блокировку при выходе не снимает" sh -c "CLAUDE_CONFIG_DIR='$T/A' XDG_CONFIG_HOME='$T/A/config' XDG_STATE_HOME='$T/A/state' bash -c \"source '$here/bin/sessync' version >/dev/null; release_lock\"; test -d '$(stf A lock)'"
+rm -rf "$(stf A lock)"
 
 echo "== Мелочи"
 src() { CLAUDE_CONFIG_DIR="$T/A" XDG_CONFIG_HOME="$T/A/config" XDG_STATE_HOME="$T/A/state" bash -c "source '$here/bin/sessync' version >/dev/null; $1"; }
@@ -1004,6 +1050,37 @@ say A -tmp-p1 s6 'опасныйтекст \u001b]0;pwned\u0007 \u001b[31mкра
 out=$(ss A find опасныйтекст)
 check "find находит сессию с управляющими символами" grep -q 'claude -r s6' <<<"$out"
 check "find не выводит ESC, BEL и bidi" sh -c "! printf '%s' \"\$1\" | LC_ALL=C grep -q \$'[\\x1b\\x07]\\|\\xe2\\x80\\xae'" _ "$out"
+
+echo "== Поиск: маска похожего на ключи"
+# Значения собраны из частей: в исходнике нет цельных строк, похожих на настоящие ключи. sk-, ghp_ и github_pat_
+# — только строчные буквы: правило длинных base64 их не поймает, и тест проверяет именно их правила
+sk="sk-""ant-api03-ab12cd34ef56gh78ij90"; gh="ghp_""ab12cd34ef56gh78ij90kl12mn34op56qr78"
+pat="gith""ub_pat_""11abcdefg0abcdefghij_klmnopqrstuvwxyz0123456789"; ak="AKIA""IOSFODNN7EXAMPLE"
+hex="0123456789abcdef0123456789abcdef0123"; b64="dGhpc0lzQUxvbmdCYXNlNjRTZWNyZXQ0dGVzdFhZ"
+say A -tmp-m1 m1 "маскаа1 ключ $sk конец"
+say A -tmp-m1 m2 "маскаб2 токен $gh конец"
+say A -tmp-m1 m3 "маскав3 доступ $pat конец"
+say A -tmp-m1 m4 "маскаг4 облако $ak конец"
+say A -tmp-m1 m5 "маскад5 хеш $hex конец"
+say A -tmp-m1 m6 "маскае6 данные $b64 конец"
+say A -tmp-m1 m7 "маскаж7 password=hunter2value конец"
+say A -tmp-m1 m8 "масказ8 token=abcd1234 и secret=zzz9 конец"
+plain="Hello-World-Of-Long-Words-Here-Again /Users/artemk/sessync/lib/find.py пароль: не трогать"
+say A -tmp-m1 m9 "маскаи9 $plain"
+for pair in "а1:$sk" "б2:$gh" "в3:$pat" "г4:$ak" "д5:$hex" "е6:$b64" "ж7:hunter2value" "з8:abcd1234"; do
+  w="маска${pair%%:*}"; v="${pair#*:}"
+  out=$(ss A find "$w")
+  check "маска: $w — сессия найдена" grep -q 'claude -r m' <<<"$out"
+  check "маска: $w — значение скрыто" sh -c '! printf "%s" "$1" | grep -qF -- "$2"' _ "$out" "$v"
+  check "маска: $w — стоит ***" grep -qF '***' <<<"$out"
+  check "маска: $w --no-mask показывает значение" sh -c "$(declare -f ss); T='$T' here='$here'; ss A find --no-mask '$w' | grep -qF -- '$v'"
+done
+out=$(ss A find масказ8); check "маска: secret= тоже скрыт" sh -c '! printf "%s" "$1" | grep -qF zzz9' _ "$out"
+out=$(ss A find маскаи9)
+check "маска: обычный текст не портится" grep -qF "$plain" <<<"$out"
+check "маска: у обычного текста нет ***" sh -c '! printf "%s" "$1" | grep -qF "***"' _ "$out"
+out=$(ss A find --raw маскаа1)
+check "маска: и с --raw ключ скрыт" sh -c '! printf "%s" "$1" | grep -qF -- "$2"' _ "$out" "$sk"
 
 echo "== Права файлов: только владелец, как у транскриптов Claude Code"
 check "индекс поиска — 700" test "$(perm "$T/A/cache/sessync/find")" = 700
